@@ -16,6 +16,8 @@ import SearchBar, { SearchRequest } from "./SearchBar";
 import SkippedPanel from "./SkippedPanel";
 import ContextMenu, { MenuAction, MenuTarget } from "./ContextMenu";
 import { deleteCommand } from "./shell";
+import { folderReport, REPORT_BUDGET, REPORT_DEPTH } from "./report";
+import { APP_VERSION } from "./version";
 import type {
   ProgressPayload,
   ReclaimProgress,
@@ -374,6 +376,40 @@ export default function App() {
     []
   );
 
+  /** Copy a text report of one folder (any folder of the scan, not only the
+   * one on screen). Clipboard only, like every export. */
+  const copyFolderReport = useCallback(
+    async (folderPath: string) => {
+      try {
+        const vp = await invoke<ViewPayload>("get_view", {
+          path: folderPath,
+          depth: REPORT_DEPTH,
+          budget: REPORT_BUDGET,
+        });
+        // Findings are a bonus: a report without them is still useful.
+        const findings = await invoke<ReclaimReport>("get_reclaim").catch(
+          () => null
+        );
+        const text = folderReport(vp, findings, {
+          scanRoot: stackRef.current[0]?.path ?? vp.root.path,
+          os: platform.os,
+          version: APP_VERSION,
+          generatedAt: new Date().toISOString(),
+        });
+        await copyText(text);
+        setToast({
+          msg: `Report for “${vp.root.name}” copied (${formatNumber(
+            text.split("\n").length
+          )} lines). Paste it anywhere — it lists file and folder names.`,
+          ts: Date.now(),
+        });
+      } catch (e) {
+        setToast({ msg: String(e), danger: true, ts: Date.now() });
+      }
+    },
+    [platform]
+  );
+
   const handleMenuAction = useCallback(
     async (action: MenuAction, target: MenuTarget) => {
       try {
@@ -387,6 +423,9 @@ export default function App() {
           case "copy-path":
             await copyText(target.path);
             setToast({ msg: "Path copied.", ts: Date.now() });
+            break;
+          case "copy-report":
+            await copyFolderReport(target.path);
             break;
           case "copy-delete":
             await copyText(deleteCommand(target.path, target.isDir, platform.os));
@@ -403,7 +442,7 @@ export default function App() {
         setToast({ msg: String(e), danger: true, ts: Date.now() });
       }
     },
-    [navigateToPath, platform]
+    [navigateToPath, platform, copyFolderReport]
   );
 
   // Keyboard: ⌘O browse, ⌘R rescan, Esc/Backspace/⌘↑ go up. (⌘F is handled
@@ -749,6 +788,15 @@ export default function App() {
                     )}
                   </span>
                 ))}
+                {current && (
+                  <button
+                    className="crumb crumb-action"
+                    onClick={() => copyFolderReport(current.path)}
+                    title="Copy a text summary of this folder — ready to paste into a chat or an AI assistant. Right-click any folder for the same."
+                  >
+                    Copy report
+                  </button>
+                )}
               </div>
               <main
                 className={`treemap-main nav-${navDirRef.current}`}

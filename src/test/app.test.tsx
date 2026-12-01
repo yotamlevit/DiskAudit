@@ -1,6 +1,6 @@
 // End-to-end smoke test of the whole frontend against the dev mock backend
 // (src/devMock.ts): scan → streaming summary → treemap → drill → breadcrumbs.
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   cleanup,
   fireEvent,
@@ -223,5 +223,34 @@ describe("App (against mock backend)", () => {
     fireEvent.click(screen.getByTitle("What wasn't scanned, and why"));
     await screen.findByText("Cloud storage");
     await screen.findByText("/Users/you/Library/CloudStorage");
+  }, 30000);
+
+  test("Copy report puts a bounded text report of the current folder on the clipboard", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      render(<App />);
+      const scanBtn = await screen.findByRole("button", { name: "Scan" });
+      await waitFor(() =>
+        expect((scanBtn as HTMLButtonElement).disabled).toBe(false)
+      );
+      fireEvent.click(scanBtn);
+      await waitFor(() => screen.getByText(/scanned in/), { timeout: 15000 });
+
+      fireEvent.click(screen.getByRole("button", { name: "Copy report" }));
+      await screen.findByText(/Report for .* copied/);
+      const copied = log.mock.calls
+        .filter((c) => c[0] === "[mock] copy to clipboard:")
+        .map((c) => String(c[1]))
+        .pop()!;
+      expect(copied).toContain("# Disk usage report: /Users/you");
+      expect(copied).toContain("## What takes the space");
+      // The mock scan has findings inside the home folder.
+      expect(copied).toContain("## What DiskAudit flagged here");
+      // A report is text to read, never something to run.
+      expect(copied).not.toMatch(/rm -rf|Remove-Item|gio trash/);
+      expect(copied.split("\n").length).toBeLessThan(400);
+    } finally {
+      log.mockRestore();
+    }
   }, 30000);
 });

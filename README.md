@@ -20,7 +20,14 @@ DiskAudit is built around one loop:
    (puts a command on the clipboard for *you* to paste into Terminal or
    PowerShell — see the guarantee below). Or drop a folder onto the window
    to scan it.
-4. **Free up space** — the tab that answers the question the map leaves
+4. **Share** — **Copy report** (above the map, or **Copy Folder Report** on
+   any folder's right-click menu) puts a text summary of that folder on the
+   clipboard: its largest contents as an indented outline with sizes and
+   shares, plus anything the Free up space rules flagged inside it. It is
+   capped at a few hundred lines however big the folder, so it fits in a
+   chat message, an issue, or an AI assistant's prompt. It lists file and
+   folder names — read it before pasting it somewhere public.
+5. **Free up space** — the tab that answers the question the map leaves
    hanging: *which of these bytes don't I need?* Caches, build artifacts,
    the trash, old installers, verified duplicate files and stale-file hints,
    each labeled with **why** it can go and how safe that is — plus
@@ -68,8 +75,8 @@ enforced in three layers:
 - The UI layer (Tauri) is granted **no filesystem capability at all** — just
   the folder-open dialog, "show in the file manager", and *write-only* clipboard
   access. Each grant is justified in `src-tauri/capabilities/default.json`.
-- Everything the app produces to act on — the single "Copy Delete Command",
-  the Free up space tab's exports, and its generated cleanup scripts — is
+- Everything the app produces — the single "Copy Delete Command", folder
+  reports, the Free up space tab's exports, and its generated cleanup scripts — is
   **plain text placed on the clipboard**. DiskAudit never saves any of it to
   disk (no export files, no temp files) and has no code path that executes a
   script or shell command. Deleting remains a deliberate act you perform

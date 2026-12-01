@@ -435,6 +435,12 @@ button {
   border-color: var(--accent-soft);
   cursor: default;
 }
+.crumb-action {
+  margin-left: auto;
+  flex: 0 0 auto;
+  border-color: var(--border);
+  color: var(--fg-2);
+}
 .crumb-sep {
   color: var(--fg-3);
 }

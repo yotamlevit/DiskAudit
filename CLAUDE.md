@@ -157,6 +157,7 @@ polls get_summary for the full one.
 | `src/nav.ts` | Pure path helpers that work on POSIX AND Windows paths (shape detected per path). Never split a path on `/` anywhere else |
 | `src/recents.ts`, `src/format.ts`, `src/version.ts` | Pure helpers (unit-tested); `format.ts` holds the host's byte-unit base |
 | `src/shell.ts` | THE quoting/command-text module: shellQuote (bash), psQuote/psLiteral (PowerShell), single delete command, findings exports, cleanup-script generators + per-OS dangerous-path validator. Never grow a second quoting path |
+| `src/report.ts` | Folder report ("Copy report" / "Copy Folder Report"): a bounded Markdown outline of one folder built from `get_view` + the findings inside it. Clipboard text only; contains NO commands (anything that emits shell text belongs in `shell.ts`); file names are forced onto one line so a name cannot break out of the outline |
 | `src/categories.json` | **Single source of truth** for categories/colors/extensions (Rust + TS both derive from it) |
 | `src/types.ts` | Hand-maintained mirror of the Rust serde payloads |
 

@@ -8,7 +8,12 @@ export interface MenuTarget {
   isDir: boolean;
 }
 
-export type MenuAction = "open" | "reveal" | "copy-path" | "copy-delete";
+export type MenuAction =
+  | "open"
+  | "reveal"
+  | "copy-path"
+  | "copy-report"
+  | "copy-delete";
 
 interface ContextMenuProps {
   x: number;
@@ -96,6 +101,19 @@ export default function ContextMenu({
       >
         Copy Path
       </button>
+      {target.isDir && (
+        <button
+          className="ctx-item"
+          role="menuitem"
+          onClick={() => act("copy-report")}
+        >
+          Copy Folder Report
+          <span className="ctx-subtext">
+            A text summary of what takes the space in here — ready to paste
+            into a chat or an AI assistant.
+          </span>
+        </button>
+      )}
       <div className="ctx-sep" />
       <button
         className="ctx-item ctx-danger"

@@ -1926,7 +1926,7 @@ select:focus-visible {
 
 /* Ask AI tab */
 .ai-root {
-  max-width: 860px;
+  max-width: 1180px;
   margin: 0 auto;
   padding: 20px 18px 40px;
   display: flex;
@@ -2177,4 +2177,63 @@ select:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
+}
+
+/* Ask AI: the two ways in, side by side */
+.ai-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+@media (max-width: 900px) {
+  .ai-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.ai-column {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.ai-column-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 2px;
+}
+.ai-column-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg-0);
+}
+.ai-column-sub {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--fg-2);
+}
+.ai-seg {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ai-seg-item {
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--fg-1);
+  cursor: pointer;
+}
+.ai-seg-item.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.ai-code {
+  white-space: pre-wrap;
+  word-break: break-all;
 }

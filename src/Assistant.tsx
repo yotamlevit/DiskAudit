@@ -67,7 +67,6 @@ export default function Assistant(props: AssistantProps) {
   const { settings, onSettings, folder, scanning, state, os } = props;
   const [editing, setEditing] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
-  const [showAgents, setShowAgents] = useState(false);
 
   // A preview belongs to one folder; drop it when the folder changes.
   useEffect(() => setPreview(null), [folder?.path]);
@@ -100,6 +99,15 @@ export default function Assistant(props: AssistantProps) {
         </p>
       </div>
 
+      <div className="ai-columns">
+      <div className="ai-column">
+      <div className="ai-column-head">
+        <span className="ai-column-title">Ask a model here</span>
+        <span className="ai-column-sub">
+          One click, results in this window. Needs an API key or a model on
+          this computer.
+        </span>
+      </div>
       {(!settings || editing) && (
         <ProviderSetup
           initial={settings}
@@ -184,6 +192,22 @@ export default function Assistant(props: AssistantProps) {
         </section>
       )}
 
+      </div>
+
+      <div className="ai-column">
+        <div className="ai-column-head">
+          <span className="ai-column-title">Or ask your own AI agent</span>
+          <span className="ai-column-sub">
+            Chat with Claude Code, Codex, Cursor and others about your disk.
+            No API key needed here.
+          </span>
+        </div>
+        <section className="ai-card ai-agents">
+          <AgentSetup os={os} onToast={props.onToast} />
+        </section>
+      </div>
+      </div>
+
       {state.status === "running" && (
         <div className="ai-status" role="status">
           <span className="ai-spinner" aria-hidden="true" />
@@ -200,23 +224,6 @@ export default function Assistant(props: AssistantProps) {
         <Results analysis={state.analysis} onOpen={props.onOpen} onContext={props.onContext} />
       )}
 
-      <section className="ai-card ai-agents">
-        <button
-          className="ai-agents-toggle"
-          aria-expanded={showAgents}
-          onClick={() => setShowAgents((s) => !s)}
-        >
-          <span>
-            <span className="ai-card-title">Already use an AI agent?</span>
-            <span className="ai-privacy">
-              Connect Claude Code, Codex, Cursor or another agent and ask it
-              about your disk in its own chat. No API key needed here.
-            </span>
-          </span>
-          <span aria-hidden="true">{showAgents ? "▾" : "▸"}</span>
-        </button>
-        {showAgents && <AgentSetup os={os} onToast={props.onToast} />}
-      </section>
     </div>
   );
 }
@@ -530,43 +537,57 @@ function AgentSetup({
     };
   }, []);
 
+  const [picked, setPicked] = useState("claude-code");
   if (error) return <div className="ai-status ai-status-error">{error}</div>;
   if (!exe) return null;
+  const setups = agentSetups(exe, os);
+  const shown = setups.find((x) => x.id === picked) ?? setups[0];
 
   return (
     <div className="ai-agents-body">
+      <div className="ai-step">1. Choose your agent</div>
+      <div className="ai-seg" role="radiogroup" aria-label="AI agent">
+        {setups.map((x) => (
+          <button
+            key={x.id}
+            role="radio"
+            aria-checked={x.id === shown.id}
+            className={`ai-seg-item ${x.id === shown.id ? "active" : ""}`}
+            onClick={() => setPicked(x.id)}
+          >
+            {x.name}
+          </button>
+        ))}
+      </div>
+      <div className="ai-step">2. Connect it</div>
+      <div className="ai-hint">{shown.how}</div>
+      <pre className="ai-code">{shown.text}</pre>
+      <div className="ai-run">
+        <button
+          className="btn"
+          onClick={async () => {
+            try {
+              await copyText(shown.text);
+              onToast(`Setup for ${shown.name} copied.`);
+            } catch (e) {
+              onToast(String(e), true);
+            }
+          }}
+        >
+          Copy
+        </button>
+      </div>
+      <div className="ai-step">3. Ask it</div>
       <p className="ai-hint">
-        DiskAudit can answer an agent's questions directly: the agent starts
-        this same program in the background and asks it to scan and report.
-        The agent gets read-only tools only. If it suggests deleting
-        something, it does that with its own tools and asks you first.
+        Restart the agent, then ask something like “use DiskAudit to scan my
+        home folder and tell me what I can safely remove”.
       </p>
-      {agentSetups(exe, os).map((s) => (
-        <div className="ai-agent" key={s.id}>
-          <div className="ai-agent-head">
-            <span className="ai-provider-name">{s.name}</span>
-            <button
-              className="btn btn-ghost"
-              onClick={async () => {
-                try {
-                  await copyText(s.text);
-                  onToast(`Setup for ${s.name} copied.`);
-                } catch (e) {
-                  onToast(String(e), true);
-                }
-              }}
-            >
-              Copy
-            </button>
-          </div>
-          <div className="ai-hint">{s.how}</div>
-          <pre className="ai-code">{s.text}</pre>
-        </div>
-      ))}
       <p className="ai-hint">
-        Then ask the agent something like “use DiskAudit to scan my home
-        folder and tell me what I can safely remove”. If you move or update
-        DiskAudit, repeat this step so the agent finds it again.
+        The agent starts this same program in the background and gets
+        read-only tools only. If it wants to delete something, it uses its
+        own tools and asks you first. If it reports folders it could not
+        read, it will tell you which app needs Full Disk Access. If you move
+        DiskAudit, connect again.
       </p>
     </div>
   );

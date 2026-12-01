@@ -13,8 +13,9 @@ No API key is needed in DiskAudit for this. The agent uses its own model.
 
 ## Set it up
 
-1. In DiskAudit, open **Ask AI** and expand **Already use an AI agent?**
-2. Find your agent and press **Copy**.
+1. In DiskAudit, open **Ask AI**. The right-hand column is **Or ask your
+   own AI agent**.
+2. Choose your agent and press **Copy**.
 3. Paste it where that section says:
 
    | Agent | What you paste, and where |
@@ -61,7 +62,7 @@ and for agents configured with JSON:
 
 ## What the agent can do
 
-Seven tools, all read-only:
+Eight tools, all read-only:
 
 | Tool | What it does |
 | --- | --- |
@@ -70,6 +71,7 @@ Seven tools, all read-only:
 | `list_folder` | Lists everything directly inside one folder, in pages |
 | `search` | Finds files and folders by name, type, or minimum size |
 | `file_types` | Breaks the scan down by kind of file |
+| `unreadable_locations` | Lists what the scan was not allowed to read, why, and how to grant access |
 | `cleanup_candidates` | Lists what DiskAudit's rules flagged, with reasons |
 | `find_duplicates` | Finds identical files by comparing their contents |
 
@@ -85,6 +87,34 @@ copy in the background, with no window, and that copy stops when the agent
 does. Scans made by the agent do not appear in the DiskAudit window, and
 the other way round.
 
+## When the agent cannot see everything
+
+A scan can only count what it is allowed to read. When something is
+blocked, the scan result tells the agent three things, so it can report
+facts instead of guessing:
+
+- **How full the disk is, and how much of that the scan could count.** If
+  there is a gap, it says what the gap can consist of (unreadable folders,
+  other volumes on the same disk such as swap, and space only the system
+  can see) and that DiskAudit cannot tell how it divides between them.
+- **Which folders were blocked, by name**, in two groups:
+  - blocked by macOS privacy protection — you can allow these;
+  - readable only by the system or another account — these stay closed;
+    DiskAudit never asks for administrator rights.
+- **Exactly what to do**, which the agent should pass on to you:
+  1. Open **System Settings → Privacy & Security → Full Disk Access**.
+  2. Turn it on for **the app the agent runs in** — your terminal, or your
+     editor. The scan result names it when it can tell.
+  3. Quit and reopen that app, then ask the agent to scan again.
+
+Turning on Full Disk Access for *DiskAudit* does not help in this case.
+macOS applies the permissions of the app that started the scan, and when an
+agent starts DiskAudit, that is the agent's app. (When you scan from the
+DiskAudit window, it is DiskAudit itself, and the banner there says so.)
+
+Neither DiskAudit nor the agent can turn this on for you: macOS only lets
+you do it, in System Settings.
+
 ## Things to know
 
 - **Scans take time.** Roughly a minute per million files. Ask the agent to
@@ -94,11 +124,6 @@ the other way round.
 - **What the agent sees goes to the agent's model.** Folder and file names
   from your disk become part of its conversation, under that agent's privacy
   terms. DiskAudit itself sends nothing anywhere.
-- **macOS privacy prompts.** The background copy is started by your agent,
-  so macOS applies the *agent's* permissions (or your terminal's) to
-  protected folders such as Desktop and Documents, not DiskAudit's. If the
-  agent reports items that could not be read, grant Full Disk Access to the
-  agent's app or your terminal.
 
 ## Troubleshooting
 
@@ -123,7 +148,8 @@ Press Ctrl+D (Ctrl+Z then Enter on Windows) to stop it.
 
 The server is covered by automated tests on macOS, Windows and Linux, and
 the macOS app's `--mcp` mode has been driven by a scripted client through a
-real scan. As of 1.3 it has **not** been tried with each agent listed here,
+real whole-disk scan and used from Claude Code. As of 1.3 it has **not**
+been tried with the other agents listed here,
 and the setup text for Codex and for JSON-configured agents follows those
 tools' documented formats without having been run. If your agent needs
 something different, the "by hand" section above has what it needs.

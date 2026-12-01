@@ -16,6 +16,10 @@ parking_lot = "0.12"
 blake3 = "1"
 rayon = "1"
 
+# statvfs (how full the volume is) — a read-only query; see platform/mod.rs.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 # Allocation size + file identity on NTFS (see src/platform/windows.rs).
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [

@@ -25,9 +25,10 @@ use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::{Component, Path, PathBuf};
 use windows_sys::Win32::Storage::FileSystem::{
-    FileStandardInfo, GetFileInformationByHandle, GetFileInformationByHandleEx,
-    BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO,
+    FileStandardInfo, GetDiskFreeSpaceExW, GetFileInformationByHandle,
+    GetFileInformationByHandleEx, BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+    FILE_SHARE_WRITE, FILE_STANDARD_INFO,
 };
 
 pub const OS: &str = "windows";
@@ -127,6 +128,24 @@ pub fn root_note(root: &Path) -> Option<String> {
 }
 
 /// `C:\` or `\\server\share\`: a prefix, a root, and nothing else.
+/// Capacity and free space of the drive holding `root` (a query).
+pub fn disk_usage(root: &Path) -> Option<super::DiskUsage> {
+    use std::os::windows::ffi::OsStrExt;
+    let wide: Vec<u16> = root.as_os_str().encode_wide().chain(Some(0)).collect();
+    let (mut avail, mut total, mut free) = (0u64, 0u64, 0u64);
+    // SAFETY: `wide` is a NUL-terminated UTF-16 path that outlives the call;
+    // the three out-parameters are valid u64s the call writes on success.
+    let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut avail, &mut total, &mut free) };
+    if ok == 0 {
+        return None;
+    }
+    Some(super::DiskUsage {
+        total,
+        free: avail,
+        used: is_volume_root(root).then(|| total.saturating_sub(free)),
+    })
+}
+
 fn is_volume_root(path: &Path) -> bool {
     let mut comps = path.components();
     matches!(comps.next(), Some(Component::Prefix(_)))

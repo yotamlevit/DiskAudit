@@ -913,6 +913,7 @@ dependencies = [
  "blake3",
  "dashmap",
  "jwalk",
+ "libc",
  "parking_lot",
  "rayon",
  "serde",

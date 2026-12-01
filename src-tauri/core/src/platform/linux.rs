@@ -35,6 +35,15 @@ pub fn root_policy(root: &Path) -> (HashSet<u64>, Vec<PathBuf>) {
     (allowed_devs, Vec::new())
 }
 
+pub fn disk_usage(root: &Path) -> Option<super::DiskUsage> {
+    let (total, used, free) = unix_meta::statvfs(root)?;
+    Some(super::DiskUsage {
+        total,
+        free,
+        used: unix_meta::is_mount_point(root).then_some(used),
+    })
+}
+
 pub fn root_note(root: &Path) -> Option<String> {
     if root == Path::new("/") {
         Some(

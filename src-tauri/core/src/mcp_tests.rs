@@ -351,3 +351,64 @@ fn export_helpers() {
     );
     assert_eq!(ExportFormat::parse("exe"), None);
 }
+
+#[cfg(unix)]
+#[test]
+fn scan_reports_where_it_was_blocked_instead_of_leaving_a_gap() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = fixture("blocked");
+    // Six locked siblings (folded into one line) and one on its own.
+    let vault = root.join("vault");
+    fs::create_dir_all(&vault).unwrap();
+    let mut locked = Vec::new();
+    for i in 0..6 {
+        let d = vault.join(format!("box{i}"));
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("secret.bin"), vec![9u8; 4000]).unwrap();
+        locked.push(d);
+    }
+    let lone = root.join("big").join("private");
+    fs::create_dir_all(&lone).unwrap();
+    locked.push(lone);
+    for d in &locked {
+        fs::set_permissions(d, fs::Permissions::from_mode(0o000)).unwrap();
+    }
+    // Running as root (containers) nothing is unreadable: nothing to assert.
+    let blocked = fs::read_dir(&locked[0]).is_err();
+
+    let mut s = Server::new();
+    let (text, err) = call(&mut s, 1, "scan", json!({ "path": root.to_string_lossy() }));
+    let (full, err2) = call(&mut s, 2, "unreadable_locations", json!({}));
+    for d in &locked {
+        fs::set_permissions(d, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    assert!(!err && !err2, "{text}\n{full}");
+    if blocked {
+        assert!(text.contains("UNREADABLE: 7 items"), "{text}");
+        // Folded siblings are named; the lone folder is listed by path.
+        assert!(text.contains("vault (6): box0, box1"), "{text}");
+        assert!(text.contains("private (1)"), "{text}");
+        assert!(
+            text.contains("Readable only by the system or another account"),
+            "{text}"
+        );
+        // Plain permissions are not something Full Disk Access fixes.
+        assert!(!text.contains("ACTION FOR THE USER"), "{text}");
+        assert!(
+            full.contains("box0") && full.contains("NOT in any total"),
+            "{full}"
+        );
+    } else {
+        assert!(!text.contains("UNREADABLE"), "{text}");
+    }
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn disk_usage_is_sane() {
+    let here = std::env::current_exe().unwrap();
+    let d = platform::disk_usage(here.parent().unwrap()).expect("disk usage");
+    assert!(d.total > 0 && d.free <= d.total);
+    // A build directory is not a volume root: no "used" to compare against.
+    assert_eq!(d.used, None);
+}

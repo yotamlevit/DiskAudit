@@ -23,6 +23,9 @@ MCP client only. See "Remaining limitations".
 - **Layout:** `d3-hierarchy` squarified treemap
 - **Walker:** `jwalk` (parallel, Rayon-backed) + `dashmap` + `parking_lot`;
   `windows-sys` on Windows only (allocation size, file identity)
+- **Disk fullness:** `libc::statvfs` (Unix) / `GetDiskFreeSpaceExW`
+  (Windows) in the platform layer — read-only queries. On APFS "in use" is
+  container-wide (total − free): per-volume usage is not available that way
 - **Plugins:** dialog (folder picker from the webview; Save dialog from
   Rust only), opener (reveal in Finder, settings deep-link),
   clipboard-manager (write-only), window-state
@@ -135,7 +138,13 @@ LM Studio, custom). Settings incl. the API key live in localStorage.
 **MCP mode** (`core/src/mcp.rs`, entered from `main.rs` on `--mcp`):
 hand-rolled JSON-RPC 2.0 over stdio, one message per line, no Tauri
 runtime. Tools: scan, folder, list_folder, search, file_types,
-cleanup_candidates, find_duplicates — all read-only. It keeps its own scan;
+unreadable_locations, cleanup_candidates, find_duplicates — all read-only.
+`scan` ends with `access_report`: disk total/free/in-use vs what the scan
+counted, the unreadable folders by name (`scanner::collect_unreadable`,
+classified by `platform::why_unreadable` into privacy-blocked vs
+owner-only), and the Full Disk Access steps naming the launching app
+(`TERM_PROGRAM` / `__CFBundleIdentifier`). It exists because an agent given
+only an error count invented an explanation for the gap. It keeps its own scan;
 it does not share state with a running window.
 
 **Platform layer** (`core/src/platform/`): `mod.rs` holds the shared types

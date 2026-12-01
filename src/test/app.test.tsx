@@ -340,10 +340,13 @@ describe("App (against mock backend)", () => {
       expect(screen.getByText(/it can be\s+wrong/)).toBeTruthy();
 
       // Agents: copy-paste setup that points at this program's --mcp mode.
-      fireEvent.click(screen.getByRole("button", { name: /Already use an AI agent/ }));
+      // It sits beside the model setup, with Claude Code shown first.
       await screen.findByText(
         "claude mcp add --scope user diskaudit -- '/Applications/DiskAudit.app/Contents/MacOS/diskaudit' --mcp"
       );
+
+      fireEvent.click(screen.getByRole("radio", { name: "Codex" }));
+      await screen.findByText(/\[mcp_servers\.diskaudit\]/);
 
       // Disconnect forgets the key.
       fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));

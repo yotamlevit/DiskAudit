@@ -29,6 +29,9 @@ const INSTRUCTIONS: &str = "DiskAudit answers \"where did the disk space go?\". 
 Call `scan` on a folder first, then explore with `folder`, `list_folder`, `search`, \
 `file_types` and `cleanup_candidates`. Sizes are space actually used on disk. \
 Every tool is read-only: DiskAudit never deletes, moves or changes anything. \
+A scan can only count what it is allowed to read: when `scan` reports unreadable \
+locations, say so, do not guess what is in them, and pass on its instructions for \
+granting access — the user has to do that, you cannot. \
 `cleanup_candidates` are rule-based hints, not verdicts — before deleting anything \
 with your own tools, tell the user exactly what and why, and get their agreement.";
 
@@ -141,6 +144,15 @@ fn tools() -> Value {
             &[],
         ),
         tool_def(
+            "unreadable_locations",
+            "Show what the scan could not read, and how to fix it",
+            "Every location the current scan was not allowed to read, why (privacy protection the user \
+             can lift, or files owned by the system or another account), and the exact steps for the \
+             user to grant access. Also reconciles the scan's total with how full the disk really is.",
+            json!({}),
+            &[],
+        ),
+        tool_def(
             "cleanup_candidates",
             "List what could plausibly be freed, and why",
             "Rule-based findings in the current scan: caches, build output, trash, old installers, stale \
@@ -159,6 +171,140 @@ fn tools() -> Value {
             &[],
         )
     ])
+}
+
+/// The app that started this server, as far as the environment says. On
+/// macOS that is the app whose privacy permissions apply to the scan.
+fn launcher_hint() -> Option<String> {
+    let term = std::env::var("TERM_PROGRAM").ok().filter(|s| !s.is_empty());
+    let name = match term.as_deref() {
+        Some("Apple_Terminal") => Some("Terminal".to_string()),
+        Some("iTerm.app") => Some("iTerm".to_string()),
+        Some("vscode") => {
+            Some("Visual Studio Code (or the editor built on it that you are using)".to_string())
+        }
+        Some("WarpTerminal") => Some("Warp".to_string()),
+        Some("ghostty") => Some("Ghostty".to_string()),
+        Some(other) => Some(other.trim_end_matches(".app").to_string()),
+        None => None,
+    };
+    name.or_else(|| {
+        std::env::var("__CFBundleIdentifier")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .map(|id| format!("the app with the identifier {id}"))
+    })
+}
+
+/// What the scan could not read, why, what the user can do about it, and how
+/// the scan's total compares with the disk. Empty when there is nothing to
+/// say. This exists so an agent reports facts instead of guessing at a gap.
+fn access_report(shared: &ScanShared, cap: usize) -> String {
+    use platform::Denied;
+    let (places, total_errors) = scanner::collect_unreadable(shared, cap);
+    let scanned = scanner::root_totals(shared).size;
+    let disk = platform::disk_usage(&shared.root);
+    let mut out = String::new();
+
+    if let Some(d) = disk {
+        out.push_str(&format!(
+            "DISK: {} total, {} free.",
+            format_bytes(d.total),
+            format_bytes(d.free)
+        ));
+        if let Some(used) = d.used {
+            let gap = used.saturating_sub(scanned);
+            out.push_str(&format!(
+                " {} is in use on this disk; the scan could count {}.",
+                format_bytes(used),
+                format_bytes(scanned)
+            ));
+            // Small differences are normal (file-system bookkeeping).
+            if gap > used / 50 {
+                out.push_str(&format!(
+                    " The other {} is not in the scan. It is made up of: the unreadable locations \
+                     below, any locations listed above as not scanned (other volumes on the same \
+                     disk, such as swap), and space only the system can see (snapshots, \
+                     system-managed and purgeable storage). DiskAudit cannot tell how it divides \
+                     between them, so do not present a guess about it as fact.",
+                    format_bytes(gap)
+                ));
+            }
+        }
+        out.push('\n');
+    }
+    if total_errors == 0 {
+        // Nothing unreadable: the disk line alone is only worth showing
+        // when the scan covers a whole volume.
+        return if disk.is_some_and(|d| d.used.is_some()) {
+            out
+        } else {
+            String::new()
+        };
+    }
+
+    let mut privacy: Vec<String> = Vec::new();
+    let mut owner: Vec<String> = Vec::new();
+    let mut other: Vec<String> = Vec::new();
+    for u in &places {
+        let mut line = format!(
+            "  - {} ({})",
+            one_line(&u.path.to_string_lossy()),
+            format_count(u.count)
+        );
+        if !u.names.is_empty() {
+            let names: Vec<String> = u.names.iter().map(|n| one_line(n)).collect();
+            line.push_str(&format!(
+                ": {}{}",
+                names.join(", "),
+                if (u.names.len() as u64) < u.count {
+                    ", …"
+                } else {
+                    ""
+                }
+            ));
+        }
+        match platform::why_unreadable(&u.sample) {
+            Denied::Privacy => privacy.push(line),
+            Denied::Owner => owner.push(line),
+            Denied::Inside | Denied::Other => other.push(line),
+        }
+    }
+    out.push_str(&format!(
+        "\nUNREADABLE: {} items could not be read and are NOT in any total. Their sizes are unknown.\n",
+        format_count(total_errors)
+    ));
+    if !privacy.is_empty() {
+        out.push_str("\nBlocked by macOS privacy protection (the user can allow these):\n");
+        out.push_str(&privacy.join("\n"));
+        out.push_str(&format!(
+            "\n\nACTION FOR THE USER — ask them to do this, then scan again:\n\
+             1. Open System Settings > Privacy & Security > Full Disk Access.\n\
+             2. Turn it on for {}. That is the app that started this scan, and macOS applies ITS \
+             permissions; turning it on for DiskAudit does not help here.\n\
+             3. Quit and reopen that app.\n",
+            launcher_hint().unwrap_or_else(|| {
+                "the app you are running this agent in (your terminal or editor)".to_string()
+            })
+        ));
+    }
+    if !owner.is_empty() {
+        out.push_str(
+            "\nReadable only by the system or another account (Full Disk Access does not change this; \
+             DiskAudit never asks for administrator rights):\n",
+        );
+        out.push_str(&owner.join("\n"));
+        out.push('\n');
+    }
+    if !other.is_empty() {
+        out.push_str("\nFolders with individual items that could not be read:\n");
+        out.push_str(&other.join("\n"));
+        out.push('\n');
+    }
+    if places.len() >= cap {
+        out.push_str("\nThe list is cut short; call `unreadable_locations` for all of it.\n");
+    }
+    out
 }
 
 /// `~` and `~/x` → the home folder.
@@ -416,6 +562,15 @@ impl Server {
                 }
                 Ok(out)
             }
+            "unreadable_locations" => {
+                let shared = self.current()?;
+                let text = access_report(shared, 200);
+                Ok(if text.is_empty() {
+                    "Everything in the scanned folder could be read.".to_string()
+                } else {
+                    text
+                })
+            }
             "cleanup_candidates" => {
                 let within = match str_arg("path").filter(|s| !s.is_empty()) {
                     Some(p) => Some(self.in_scan(Some(p))?),
@@ -484,12 +639,6 @@ impl Server {
             format_count(t.files),
             format_count(t.dirs)
         );
-        if t.errors > 0 {
-            out.push_str(&format!(
-                "{} items could not be read (no permission) and are not counted.\n",
-                format_count(t.errors)
-            ));
-        }
         if skipped_total > 0 {
             out.push_str(&format!(
                 "{} locations were deliberately not scanned:\n",
@@ -508,6 +657,10 @@ impl Server {
         }
         let view = scanner::build_view(&shared, &root, 2, 60)?;
         out.push_str(&format!("\n{}", export::render_view(&view)));
+        let access = access_report(&shared, 25);
+        if !access.is_empty() {
+            out.push_str(&format!("\n{access}"));
+        }
         out.push_str(
             "\nNext: `folder` to look inside a subfolder, `cleanup_candidates` for what could be freed, \
              `search` to find specific files.\n",

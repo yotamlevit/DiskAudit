@@ -621,6 +621,33 @@ button {
   color: var(--fg-0);
   border-bottom-color: var(--accent);
 }
+/* Ask AI: the one tab drawn as a button, so it is found without hunting. */
+.view-tab.view-tab-ai {
+  align-self: center;
+  margin: 0 0 0 10px;
+  padding: 5px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.view-tab.view-tab-ai:hover {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.view-tab.view-tab-ai.active {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+  color: var(--on-accent);
+}
+.view-tab-ai-mark {
+  font-size: 11px;
+}
+.view-tab-ai .tab-badge {
+  background: var(--on-accent);
+  color: var(--accent-strong);
+}
 
 /* Treemap */
 .treemap-main {

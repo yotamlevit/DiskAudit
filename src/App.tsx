@@ -828,12 +828,13 @@ export default function App() {
                 )}
               </button>
               <button
-                className={`view-tab ${tab === "ai" ? "active" : ""}`}
+                className={`view-tab view-tab-ai ${tab === "ai" ? "active" : ""}`}
                 onClick={() => setTab("ai")}
                 role="tab"
                 aria-selected={tab === "ai"}
                 title="Optional: have an AI model sort what can go"
               >
+                <span className="view-tab-ai-mark" aria-hidden="true">✦</span>
                 Ask AI
                 {analysis.status === "done" && analysis.analysis.items.length > 0 && (
                   <span className="tab-badge">{analysis.analysis.items.length}</span>

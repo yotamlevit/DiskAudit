@@ -13,6 +13,7 @@ export type MenuAction =
   | "reveal"
   | "copy-path"
   | "copy-report"
+  | "save-export"
   | "copy-delete";
 
 interface ContextMenuProps {
@@ -111,6 +112,18 @@ export default function ContextMenu({
           <span className="ctx-subtext">
             A text summary of what takes the space in here — ready to paste
             into a chat or an AI assistant.
+          </span>
+        </button>
+      )}
+      {target.isDir && (
+        <button
+          className="ctx-item"
+          role="menuitem"
+          onClick={() => act("save-export")}
+        >
+          Save Full Export…
+          <span className="ctx-subtext">
+            Every folder and file inside, saved to a file you choose.
           </span>
         </button>
       )}

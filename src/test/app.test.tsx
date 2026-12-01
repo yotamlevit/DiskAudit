@@ -24,7 +24,7 @@ describe("App (against mock backend)", () => {
     expect(screen.getByRole("button", { name: "Choose a folder…" })).toBeTruthy();
     await screen.findByText("Home folder");
     expect(screen.getByText("Downloads")).toBeTruthy();
-    expect(screen.getByText(/never writes, moves or deletes/)).toBeTruthy();
+    expect(screen.getByText(/never changes, moves or deletes/)).toBeTruthy();
 
     // Path is prefilled from platform_info; Scan becomes enabled.
     const scanBtn = await screen.findByRole("button", { name: "Scan" });
@@ -236,7 +236,8 @@ describe("App (against mock backend)", () => {
       fireEvent.click(scanBtn);
       await waitFor(() => screen.getByText(/scanned in/), { timeout: 15000 });
 
-      fireEvent.click(screen.getByRole("button", { name: "Copy report" }));
+      fireEvent.click(screen.getByRole("button", { name: "Export ▾" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: /Copy summary/ }));
       await screen.findByText(/Report for .* copied/);
       const copied = log.mock.calls
         .filter((c) => c[0] === "[mock] copy to clipboard:")
@@ -253,4 +254,104 @@ describe("App (against mock backend)", () => {
       log.mockRestore();
     }
   }, 30000);
+
+  test("Export menu offers the summary and the three complete saves", async () => {
+    render(<App />);
+    const scanBtn = await screen.findByRole("button", { name: "Scan" });
+    await waitFor(() =>
+      expect((scanBtn as HTMLButtonElement).disabled).toBe(false)
+    );
+    fireEvent.click(scanBtn);
+    await waitFor(() => screen.getByText(/scanned in/), { timeout: 15000 });
+
+    fireEvent.click(screen.getByRole("button", { name: "Export ▾" }));
+    expect(screen.getByRole("menuitem", { name: /Copy summary/ })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: /Save folders only/ })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: /Save as spreadsheet/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitem", { name: /Save full outline/ }));
+    // The backend reports where the file went and how much is in it.
+    await screen.findByText(/Saved [\d,]+ items .* to .*disk usage\.md/);
+    // The menu closes after a choice.
+    expect(screen.queryByRole("menu", { name: "Export this folder" })).toBeNull();
+  }, 30000);
+
+  test("Ask AI: set up a provider, analyze, and see verdicts checked against the scan", async () => {
+    const data = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => data.get(k) ?? null,
+      setItem: (k: string, v: string) => void data.set(k, String(v)),
+      removeItem: (k: string) => void data.delete(k),
+    });
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      render(<App />);
+      const scanBtn = await screen.findByRole("button", { name: "Scan" });
+      await waitFor(() =>
+        expect((scanBtn as HTMLButtonElement).disabled).toBe(false)
+      );
+      fireEvent.click(scanBtn);
+      await waitFor(() => screen.getByText(/scanned in/), { timeout: 15000 });
+
+      fireEvent.click(screen.getByRole("tab", { name: /Ask AI/ }));
+      // Not set up yet: nothing can be sent anywhere.
+      expect(screen.queryByRole("button", { name: /^Analyze/ })).toBeNull();
+      await screen.findByText("1. Choose where the model runs");
+
+      // Claude is preselected; Connect needs a key.
+      const connect = screen.getByRole("button", { name: "Connect" }) as HTMLButtonElement;
+      expect(connect.disabled).toBe(true);
+      fireEvent.change(screen.getByPlaceholderText("Paste your key"), {
+        target: { value: "sk-test" },
+      });
+      fireEvent.click(connect);
+      await screen.findByText(/Connected\. 3 models available\./);
+      // The provider's default model is preselected from the fetched list.
+      expect(
+        (screen.getByPlaceholderText("Type to search the list") as HTMLInputElement).value
+      ).toBe("claude-opus-5-5");
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      // Configured: the destination is stated before anything is sent, and
+      // automatic analysis is off.
+      await screen.findByText(/Sends folder and file names and their sizes to api\.anthropic\.com/);
+      expect(
+        (screen.getByLabelText("Analyze automatically after every scan") as HTMLInputElement).checked
+      ).toBe(false);
+      expect(log.mock.calls.some((c) => c[0] === "[mock] ai request:")).toBe(false);
+
+      // "See exactly what is sent" shows the report text itself.
+      fireEvent.click(screen.getByRole("button", { name: "See exactly what is sent" }));
+      const preview = await screen.findByLabelText("Text that will be sent");
+      expect(preview.textContent).toContain("# Disk usage report: /Users/you");
+
+      fireEvent.click(screen.getByRole("button", { name: /^Analyze/ }));
+      await screen.findByText("Safe to remove", undefined, { timeout: 5000 });
+      // What was sent is what the preview showed: the report, and no key.
+      const sent = String(log.mock.calls.find((c) => c[0] === "[mock] ai request:")![1]);
+      expect(sent).toContain("# Disk usage report: /Users/you");
+      expect(sent).not.toContain("sk-test");
+
+      expect(screen.getByText("Check first")).toBeTruthy();
+      expect(screen.getByText("Leave alone")).toBeTruthy();
+      expect(screen.getByText("Application caches are rebuilt on demand.")).toBeTruthy();
+      // The made-up item is dropped and that is disclosed.
+      expect(screen.queryByText("Not a real item.")).toBeNull();
+      expect(screen.getByText(/1 suggestion left out because they matched nothing in the scan/)).toBeTruthy();
+      expect(screen.getByText(/it can be\s+wrong/)).toBeTruthy();
+
+      // Agents: copy-paste setup that points at this program's --mcp mode.
+      fireEvent.click(screen.getByRole("button", { name: /Already use an AI agent/ }));
+      await screen.findByText(
+        "claude mcp add --scope user diskaudit -- '/Applications/DiskAudit.app/Contents/MacOS/diskaudit' --mcp"
+      );
+
+      // Disconnect forgets the key.
+      fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+      expect(data.has("diskaudit.ai.v1")).toBe(false);
+      await screen.findByText("1. Choose where the model runs");
+    } finally {
+      log.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  }, 40000);
 });

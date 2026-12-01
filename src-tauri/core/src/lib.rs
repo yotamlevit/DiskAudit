@@ -9,6 +9,8 @@
 mod categories;
 #[doc(hidden)]
 pub mod devtool;
+pub mod export;
+pub mod mcp;
 pub mod platform;
 pub mod reclaim;
 pub mod scanner;

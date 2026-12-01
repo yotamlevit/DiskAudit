@@ -18,14 +18,33 @@
 //      size and identity. This is the handle std::fs::metadata itself opens
 //      on Windows; it cannot read or change file data. The two Win32 calls
 //      made on it (GetFileInformationByHandle[Ex]) are queries.
-// Forbidden everywhere: fs::write, fs::remove_*, fs::rename,
+//   3. Saving an export, `export_folder` in THIS file ONLY — one
+//      std::fs::File::create, at the path the user just chose in the native
+//      Save dialog that the same command opens. The path never comes from
+//      the webview, the content is only the text core/src/export.rs formats
+//      (a listing of names and sizes — no commands), and nothing else is
+//      ever created, overwritten or removed. This is the app's single write.
+// Forbidden everywhere else: fs::write, fs::remove_*, fs::rename,
 // fs::create_dir*, fs::set_permissions, OpenOptions with
-// .write/.create/.append/.truncate, std::process::Command, and any libc or
-// Win32 call that mutates.
+// .write/.create/.append/.truncate, File::create, std::process::Command,
+// and any libc or Win32 call that mutates.
+//
+// NETWORK: the app is offline except for src/ai.rs, the optional AI
+// analysis. It talks only to the one endpoint the user configured, only when
+// the user asks for an analysis (or has switched on "analyze after each
+// scan"), and sends only the report text the UI shows them beforehand —
+// names and sizes, never file contents. https is required unless the
+// endpoint is on this machine. No other code may open a socket.
+//
+// `--mcp` mode (run_mcp below) serves core/src/mcp.rs on stdin/stdout for a
+// local AI agent. It exposes the same read-only queries as the window and no
+// tool that deletes, moves, writes or runs anything; none may be added.
 //
 // Plugin surface (see capabilities/default.json for the frontend grants,
 // each justified there):
-//   * dialog        — folder picker (open only).
+//   * dialog        — folder picker (open only) from the webview; the Save
+//                     dialog is opened from Rust by `export_folder` and is
+//                     not granted to the webview at all.
 //   * opener        — reveal in the file manager (Finder / File Explorer /
 //                     the desktop's file manager via its D-Bus interface)
 //                     and, on macOS, opening the Full Disk Access settings
@@ -40,8 +59,9 @@
 //                     plain text placed ON the clipboard for the USER to
 //                     review and run themselves. No code path in DiskAudit
 //                     executes a script or shell command, and none may be
-//                     added; the app also never writes these artifacts to
-//                     disk (no save dialog, no export file, no temp file).
+//                     added; cleanup scripts and findings exports are
+//                     never written to disk. (The only file the app ever
+//                     saves is a folder export — exception 3 above.)
 //   * window-state  — persists window size/position in app data.
 // None of these mutate the scanned filesystem.
 //
@@ -57,6 +77,8 @@ use diskaudit_core::{platform, reclaim, scanner};
 use parking_lot::Mutex;
 use serde::Serialize;
 use std::path::PathBuf;
+
+mod ai;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -430,6 +452,143 @@ fn platform_info() -> platform::PlatformInfo {
     platform::info()
 }
 
+#[derive(Serialize)]
+struct ExportResult {
+    path: String,
+    entries: u64,
+    bytes: u64,
+}
+
+/// A file name made from a folder name: nothing a file system rejects.
+fn safe_stem(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.').trim();
+    if trimmed.is_empty() {
+        "disk".to_string()
+    } else {
+        trimmed.chars().take(80).collect()
+    }
+}
+
+/// Save the COMPLETE contents of one scanned folder to a file the user picks
+/// in a native Save dialog (the audited exception 3 in the SECURITY
+/// INVARIANT above — read it before changing this). `Ok(None)` when the
+/// user cancels the dialog.
+#[tauri::command]
+async fn export_folder(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+    format: String,
+) -> Result<Option<ExportResult>, String> {
+    use diskaudit_core::export::{self, ExportFormat};
+    use tauri_plugin_dialog::DialogExt;
+
+    let shared = current_scan(&state)?;
+    let format = ExportFormat::parse(&format).ok_or("unknown export format")?;
+    let folder = PathBuf::from(&path);
+    if !shared.is_complete() {
+        return Err("The scan is still running. Export when it has finished.".to_string());
+    }
+    let stem = safe_stem(
+        &folder
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "disk".to_string()),
+    );
+    let suggested = match format {
+        ExportFormat::Outline => format!("{stem} - disk usage.md"),
+        ExportFormat::FoldersOutline => format!("{stem} - folders.md"),
+        ExportFormat::Csv => format!("{stem} - disk usage.csv"),
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let (label, ext) = match format {
+            ExportFormat::Csv => ("CSV", "csv"),
+            _ => ("Markdown", "md"),
+        };
+        let Some(chosen) = app
+            .dialog()
+            .file()
+            .set_title("Save export")
+            .set_file_name(&suggested)
+            .add_filter(label, &[ext])
+            .blocking_save_file()
+        else {
+            return Ok(None);
+        };
+        let dest = chosen
+            .into_path()
+            .map_err(|e| format!("That location cannot be written to: {e}"))?;
+        // The one write in the app: see exception 3.
+        let file = std::fs::File::create(&dest)
+            .map_err(|e| format!("Could not create {}: {e}", dest.to_string_lossy()))?;
+        let mut out = std::io::BufWriter::new(file);
+        let stats = export::write_export(&shared, &folder, format, &mut out)?;
+        drop(out);
+        let bytes = std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
+        Ok(Some(ExportResult {
+            path: dest.to_string_lossy().to_string(),
+            entries: stats.entries,
+            bytes,
+        }))
+    })
+    .await
+    .map_err(|e| format!("export task failed: {e}"))?
+}
+
+/// Where this program lives, for the "connect an AI agent" instructions
+/// (the agent starts it with `--mcp`). An AppImage reports the image itself,
+/// not its temporary mount point.
+#[tauri::command]
+fn app_exe_path() -> Result<String, String> {
+    if let Some(image) = std::env::var_os("APPIMAGE").filter(|v| !v.is_empty()) {
+        return Ok(PathBuf::from(image).to_string_lossy().to_string());
+    }
+    std::env::current_exe()
+        .map(|p| p.to_string_lossy().to_string())
+        .map_err(|e| format!("could not locate the DiskAudit program: {e}"))
+}
+
+/// Model ids offered by the configured AI provider. Network: see src/ai.rs.
+#[tauri::command]
+async fn ai_models(config: ai::AiConfig) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || ai::list_models(&config))
+        .await
+        .map_err(|e| format!("request task failed: {e}"))?
+}
+
+/// Send one prompt to the configured AI provider. Network: see src/ai.rs.
+#[tauri::command]
+async fn ai_chat(
+    config: ai::AiConfig,
+    system: String,
+    user: String,
+) -> Result<ai::AiReply, String> {
+    tauri::async_runtime::spawn_blocking(move || ai::chat(&config, &system, &user))
+        .await
+        .map_err(|e| format!("request task failed: {e}"))?
+}
+
+/// `diskaudit --mcp`: serve the read-only MCP tools on stdin/stdout until the
+/// agent closes the pipe. No window, no Tauri runtime.
+pub fn run_mcp() {
+    let stdin = std::io::stdin();
+    let stdout = std::io::stdout();
+    if let Err(e) = diskaudit_core::mcp::serve(stdin.lock(), stdout.lock()) {
+        eprintln!("diskaudit --mcp: {e}");
+        std::process::exit(1);
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
@@ -450,7 +609,11 @@ pub fn run() {
             get_reclaim,
             start_dup_scan,
             cancel_dup_scan,
-            platform_info
+            platform_info,
+            export_folder,
+            app_exe_path,
+            ai_models,
+            ai_chat
         ])
         .setup(|app| {
             // Menu bar. On macOS the Edit submenu is what makes ⌘C/⌘V/⌘A

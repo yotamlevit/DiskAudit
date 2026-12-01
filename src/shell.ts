@@ -78,6 +78,56 @@ export function deleteCommand(path: string, isDir: boolean, os: OsId = "macos"):
   return `${isDir ? "rm -rf" : "rm -f"} ${shellQuote(path)}`;
 }
 
+// ----- Connecting an AI agent (MCP) ----------------------------------------
+
+/** One way to register DiskAudit's MCP server with an agent. */
+export interface AgentSetup {
+  id: string;
+  /** The agent, as the user knows it. */
+  name: string;
+  /** What the text is and where it goes. */
+  how: string;
+  text: string;
+}
+
+/** Copy-paste setup for the agents people use, pointing at this program's
+ * own `--mcp` mode. Like everything in this module it is text for the USER
+ * to paste — the app registers nothing itself.
+ *
+ * Terminal lines use single quotes, which bash, zsh and PowerShell all
+ * treat as literal; the config snippets are real JSON / TOML strings. */
+export function agentSetups(exePath: string, os: OsId): AgentSetup[] {
+  const quoted = os === "windows" ? psQuote(exePath) : shellQuote(exePath);
+  const term = os === "windows" ? "PowerShell" : "a terminal";
+  const json = JSON.stringify(
+    { mcpServers: { diskaudit: { command: exePath, args: ["--mcp"] } } },
+    null,
+    2
+  );
+  // TOML basic strings share JSON's escapes for everything a path contains.
+  const toml = `[mcp_servers.diskaudit]\ncommand = ${JSON.stringify(exePath)}\nargs = ["--mcp"]`;
+  return [
+    {
+      id: "claude-code",
+      name: "Claude Code",
+      how: `Run this once in ${term}:`,
+      text: `claude mcp add --scope user diskaudit -- ${quoted} --mcp`,
+    },
+    {
+      id: "codex",
+      name: "Codex",
+      how: "Add this to ~/.codex/config.toml:",
+      text: toml,
+    },
+    {
+      id: "json",
+      name: "Cursor, Claude Desktop and others",
+      how: "Add this to the app's MCP settings file (merge it into an existing \"mcpServers\" block):",
+      text: json,
+    },
+  ];
+}
+
 // ----- Findings export -----------------------------------------------------
 
 /** One exportable finding (a Reclaimable-tab row). */

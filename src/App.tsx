@@ -17,6 +17,9 @@ import SkippedPanel from "./SkippedPanel";
 import ContextMenu, { MenuAction, MenuTarget } from "./ContextMenu";
 import { deleteCommand } from "./shell";
 import { folderReport, REPORT_BUDGET, REPORT_DEPTH } from "./report";
+import ExportMenu, { SaveFormat } from "./ExportMenu";
+import Assistant, { AnalysisState } from "./Assistant";
+import { AiSettings, analyzeFolder, buildReport, loadAiSettings } from "./ai";
 import { APP_VERSION } from "./version";
 import type {
   ProgressPayload,
@@ -34,7 +37,7 @@ import { loadRecents, saveRecent, RecentScan } from "./recents";
 import type { Category } from "./categories";
 
 type Phase = "idle" | "scanning" | "done" | "error";
-type Tab = "treemap" | "stats" | "reclaim";
+type Tab = "treemap" | "stats" | "reclaim" | "ai";
 
 const VIEW_DEPTH = 4;
 const VIEW_BUDGET = 3000;
@@ -410,6 +413,76 @@ export default function App() {
     [platform]
   );
 
+  /** Save EVERYTHING in a folder to a file the user picks (the dialog and
+   * the write happen in Rust; see export_folder). */
+  const saveExport = useCallback(async (folderPath: string, format: SaveFormat) => {
+    try {
+      const res = await invoke<{ path: string; entries: number; bytes: number } | null>(
+        "export_folder",
+        { path: folderPath, format }
+      );
+      if (!res) return; // cancelled in the dialog
+      setToast({
+        msg: `Saved ${formatNumber(res.entries)} items (${formatBytes(res.bytes)}) to ${res.path}`,
+        ts: Date.now(),
+      });
+    } catch (e) {
+      setToast({ msg: String(e), danger: true, ts: Date.now() });
+    }
+  }, []);
+
+  // Optional AI analysis (see ai.ts). State lives here so a running analysis
+  // survives switching tabs.
+  const [aiSettings, setAiSettings] = useState<AiSettings | null>(() => loadAiSettings());
+  const [analysis, setAnalysis] = useState<AnalysisState>({ status: "idle" });
+  const aiRunRef = useRef(0);
+  const aiContext = useCallback(
+    () => ({
+      scanRoot: stackRef.current[0]?.path ?? "",
+      os: platform.os,
+      version: APP_VERSION,
+    }),
+    [platform]
+  );
+  const runAnalysis = useCallback(
+    async (folderPath: string) => {
+      if (!aiSettings) return;
+      const run = ++aiRunRef.current;
+      const folderName =
+        stackRef.current.find((c) => c.path === folderPath)?.name ?? folderPath;
+      setAnalysis({ status: "running", folder: folderPath, folderName });
+      try {
+        const result = await analyzeFolder(invoke, aiSettings, folderPath, aiContext());
+        if (aiRunRef.current !== run) return;
+        setAnalysis({ status: "done", analysis: result });
+      } catch (e) {
+        if (aiRunRef.current !== run) return;
+        setAnalysis({
+          status: "error",
+          folder: folderPath,
+          folderName,
+          message: e instanceof Error ? e.message : String(e),
+        });
+      }
+    },
+    [aiSettings, aiContext]
+  );
+
+  // A new scan invalidates the previous analysis; a finished one may start
+  // an analysis by itself, but only if the user switched that on.
+  const aiSeenScan = useRef(0);
+  useEffect(() => {
+    if (phase === "scanning") {
+      aiRunRef.current++;
+      setAnalysis({ status: "idle" });
+      return;
+    }
+    if (phase !== "done" || !summary || summary.cancelled) return;
+    if (aiSeenScan.current === summary.scan_id) return;
+    aiSeenScan.current = summary.scan_id;
+    if (aiSettings?.auto) runAnalysis(summary.root_path);
+  }, [phase, summary, aiSettings, runAnalysis]);
+
   const handleMenuAction = useCallback(
     async (action: MenuAction, target: MenuTarget) => {
       try {
@@ -427,6 +500,9 @@ export default function App() {
           case "copy-report":
             await copyFolderReport(target.path);
             break;
+          case "save-export":
+            await saveExport(target.path, "outline");
+            break;
           case "copy-delete":
             await copyText(deleteCommand(target.path, target.isDir, platform.os));
             setToast({
@@ -442,7 +518,7 @@ export default function App() {
         setToast({ msg: String(e), danger: true, ts: Date.now() });
       }
     },
-    [navigateToPath, platform, copyFolderReport]
+    [navigateToPath, platform, copyFolderReport, saveExport]
   );
 
   // Keyboard: ⌘O browse, ⌘R rescan, Esc/Backspace/⌘↑ go up. (⌘F is handled
@@ -751,6 +827,18 @@ export default function App() {
                   <span className="tab-badge">{formatBytes(reclaim.total)}</span>
                 )}
               </button>
+              <button
+                className={`view-tab ${tab === "ai" ? "active" : ""}`}
+                onClick={() => setTab("ai")}
+                role="tab"
+                aria-selected={tab === "ai"}
+                title="Optional: have an AI model sort what can go"
+              >
+                Ask AI
+                {analysis.status === "done" && analysis.analysis.items.length > 0 && (
+                  <span className="tab-badge">{analysis.analysis.items.length}</span>
+                )}
+              </button>
             </div>
             <SearchBar
               enabled={phase === "done"}
@@ -789,13 +877,12 @@ export default function App() {
                   </span>
                 ))}
                 {current && (
-                  <button
-                    className="crumb crumb-action"
-                    onClick={() => copyFolderReport(current.path)}
-                    title="Copy a text summary of this folder — ready to paste into a chat or an AI assistant. Right-click any folder for the same."
-                  >
-                    Copy report
-                  </button>
+                  <ExportMenu
+                    folderName={current.name}
+                    canSave={phase === "done"}
+                    onCopyReport={() => copyFolderReport(current.path)}
+                    onSave={(format) => saveExport(current.path, format)}
+                  />
                 )}
               </div>
               <main
@@ -824,6 +911,30 @@ export default function App() {
                 onCategoryClick={(cat) =>
                   setSearchReq({ category: cat as Category, text: "" })
                 }
+              />
+            </main>
+          )}
+          {tab === "ai" && (
+            <main className="stats-main">
+              <Assistant
+                settings={aiSettings}
+                onSettings={setAiSettings}
+                folder={current ? { path: current.path, name: current.name } : null}
+                scanning={phase === "scanning"}
+                state={analysis}
+                os={platform.os}
+                onAnalyze={runAnalysis}
+                onPreview={async (p) => (await buildReport(invoke, p, aiContext())).report}
+                onOpen={(item) => {
+                  if (item.isDir) {
+                    navigateToPath(item.path);
+                  } else {
+                    const parent = parentPath(item.path);
+                    if (parent) navigateToPath(parent, item.path);
+                  }
+                }}
+                onContext={(t, x, y) => openContext(t, x, y, true)}
+                onToast={(msg, danger) => setToast({ msg, danger, ts: Date.now() })}
               />
             </main>
           )}
@@ -888,8 +999,8 @@ export default function App() {
             </div>
             <p className="welcome-safe">
               <span className="welcome-safe-mark" aria-hidden="true" />
-              DiskAudit only looks. It never writes, moves or deletes
-              anything — cleaning up is always something you do yourself.
+              DiskAudit only looks. It never changes, moves or deletes
+              your files — cleaning up is always something you do yourself.
             </p>
           </div>
           {recents.length > 0 && (

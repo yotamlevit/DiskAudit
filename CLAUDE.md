@@ -1,17 +1,18 @@
 # DiskAudit
 
 A desktop app for macOS, Windows and Linux that scans a directory and
-visualizes disk usage as a live, interactive treemap. Read-only by design: it
-never writes, moves, or deletes anything. See README.md for the user-facing
-story; this file is for working on the code.
+visualizes disk usage as a live, interactive treemap. It never changes,
+moves or deletes the user's files and never executes anything. See README.md
+for the user-facing story and docs/ for the user guides; this file is for
+working on the code.
 
-**Status:** 1.2. Cross-platform: the scanner moved into a UI-free core crate
-with one platform module per OS, the UI adapts its wording/units/paths to the
-host, and cleanup scripts come in bash and PowerShell dialects. macOS is the
-only platform exercised by hand so far; Linux is verified by tests and a `du`
-comparison in a container; Windows compiles and lints from macOS
-(`--target x86_64-pc-windows-msvc`) and is otherwise verified only by CI.
-See "Remaining limitations".
+**Status:** 1.3. On top of the cross-platform 1.2 base it adds folder
+exports (clipboard summary + complete file exports), an optional AI analysis
+tab (bring-your-own provider), and an MCP server mode for local agents.
+macOS is exercised by hand; Linux is verified by tests and a `du` comparison
+in a container; Windows by CI plus the maintainer's own use of 1.2. The 1.3
+features are verified by tests against simulated providers and a scripted
+MCP client only. See "Remaining limitations".
 
 ## Stack
 
@@ -22,8 +23,10 @@ See "Remaining limitations".
 - **Layout:** `d3-hierarchy` squarified treemap
 - **Walker:** `jwalk` (parallel, Rayon-backed) + `dashmap` + `parking_lot`;
   `windows-sys` on Windows only (allocation size, file identity)
-- **Plugins:** dialog (folder picker), opener (reveal in Finder, settings
-  deep-link), clipboard-manager (write-only), window-state
+- **Plugins:** dialog (folder picker from the webview; Save dialog from
+  Rust only), opener (reveal in Finder, settings deep-link),
+  clipboard-manager (write-only), window-state
+- **HTTP:** `ureq` 2 (blocking, rustls) — used by `src-tauri/src/ai.rs` ONLY
 
 ## Commands
 
@@ -37,6 +40,8 @@ npm test               # vitest (frontend units + App smoke vs the mock)
 npm run tauri build    # produce .app + .dmg
 npx tsc -b --force     # type-check the frontend
 cargo test / clippy --workspace --all-targets   # from src-tauri/
+<app binary> --mcp     # MCP server on stdin/stdout instead of the window; try:
+                       # echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | <binary> --mcp
 cargo run --release -p diskaudit-core --example scan_summary -- [--reclaim] [--dups] <path>
                        # CLI harness: totals vs du; --reclaim prints the
                        # findings report, --dups also runs the duplicate pass
@@ -94,6 +99,15 @@ On demand, live or complete:
                                      findings recomputed per call (works live,
                                      labeled partial) merged with dup results
 
+  export_folder(path, format)      → opens the native Save dialog IN RUST and
+                                     streams core/src/export.rs output to the
+                                     chosen file (the app's single write);
+                                     formats: outline | folders | csv
+  app_exe_path()                   → for the agent-setup text
+  ai_models(config) / ai_chat(config, system, user)
+                                   → src-tauri/src/ai.rs: the only network
+                                     code; one request to the user's provider
+
 Separate, explicit, cancellable second pass (complete scans only):
   start_dup_scan()                 → staged duplicate pipeline in reclaim.rs:
                                      size-group → drop singletons → head+tail
@@ -102,6 +116,27 @@ Separate, explicit, cancellable second pass (complete scans only):
                                      in ScanShared.dup; resolves at the end
   cancel_dup_scan()                → keeps groups verified before the stop
 ```
+
+**Exports** come in two tiers. The clipboard summary (`src/report.ts`) is
+built in the frontend from one bounded `get_view` and is capped at a few
+hundred lines: small items are folded into counted lines, so sizes add up
+but not every name appears. The complete exports (`core/src/export.rs`) walk
+the store in Rust and list everything; they never cross IPC.
+
+**AI analysis** (`src/ai.ts` + `src-tauri/src/ai.rs`): the prompt is the
+clipboard summary plus a fixed system prompt asking for JSON verdicts
+(remove / review / keep). The reply is untrusted: `parseAdvice` keeps only
+items that exist in the view the report was built from, takes sizes from the
+scan, clips text, and drops the rest (the count is shown). Two wire formats:
+`anthropic` (Messages API over raw HTTP, version header `2026-10-21`, no
+sampling params) and `openai` (chat completions: OpenRouter, OpenAI, Ollama,
+LM Studio, custom). Settings incl. the API key live in localStorage.
+
+**MCP mode** (`core/src/mcp.rs`, entered from `main.rs` on `--mcp`):
+hand-rolled JSON-RPC 2.0 over stdio, one message per line, no Tauri
+runtime. Tools: scan, folder, list_folder, search, file_types,
+cleanup_candidates, find_duplicates — all read-only. It keeps its own scan;
+it does not share state with a running window.
 
 **Platform layer** (`core/src/platform/`): `mod.rs` holds the shared types
 and the public functions; `macos.rs`, `linux.rs` and `windows.rs` each
@@ -143,6 +178,10 @@ polls get_summary for the full one.
 | `src-tauri/core/src/scanner.rs` | Walk, store, finalize, stats, views, listings, search |
 | `src-tauri/core/src/reclaim.rs` | Reclaimable detection over the store + the staged duplicate pass (the ONLY code that reads file contents — read-only) + report assembly |
 | `src-tauri/core/src/platform/{mod,macos,linux,windows}.rs` | ALL OS-specific policy and metadata access. No non-test code in the core crate outside this directory may use `cfg(target_os)` or `std::os::*` (the app crate has one `cfg`: the macOS app menu in `lib.rs`) |
+| `src-tauri/core/src/export.rs` | Complete exports (outline / folders-only / CSV) written to any `io::Write`, the findings section, and the bounded outline renderer the MCP server uses. Formats only — never opens a file |
+| `src-tauri/core/src/mcp.rs` (+ `mcp_tests.rs`) | MCP server: protocol, tool definitions, tool handlers. Tests cover the server AND export.rs against real fixtures |
+| `src-tauri/src/ai.rs` | The only network code: provider calls for AI analysis (tests run against a local one-shot HTTP server) |
+| `src-tauri/src/main.rs` | Entry point: `--mcp` → `run_mcp()`, otherwise the window |
 | `src-tauri/core/src/categories.rs` | Rust side of the shared category table |
 | `src-tauri/core/src/*_tests.rs` | Real-filesystem tests (tempdir fixtures; run on every OS; the only code that writes, test-only; the macOS clone fixture shells out to `cp -c`) |
 | `src-tauri/core/src/*_synth_tests.rs` | Synthetic-store tests with hand-written `/` paths — compiled on Unix only; ones asserting macOS locations are gated to macOS |
@@ -152,33 +191,56 @@ polls get_summary for the full one.
 | `src/Treemap.tsx` | SVG treemap, tooltip, legend (present categories only), highlight flash, right-click |
 | `src/Stats.tsx` | "File types" tab: category bars / extension table / largest files — rows navigate or open search |
 | `src/Reclaim.tsx` | "Free up space" tab: grouped findings, dup pass UI, explicit selection, export menu, script modal |
+| `src/ExportMenu.tsx` | "Export ▾" above the map: copy summary / save outline / folders / CSV |
+| `src/Assistant.tsx` | "Ask AI" tab: provider setup, analyze, verdict lists, agent (MCP) setup text |
+| `src/ai.ts` | Provider presets, saved settings, the system prompt, `parseAdvice` (reply validation), `analyzeFolder` |
 | `src/SearchBar.tsx`, `src/ListPanel.tsx`, `src/SkippedPanel.tsx`, `src/ContextMenu.tsx` | Panels |
 | `src/ipc.ts` | Tauri IPC indirection; swaps in `src/devMock.ts` in a plain dev browser |
 | `src/nav.ts` | Pure path helpers that work on POSIX AND Windows paths (shape detected per path). Never split a path on `/` anywhere else |
 | `src/recents.ts`, `src/format.ts`, `src/version.ts` | Pure helpers (unit-tested); `format.ts` holds the host's byte-unit base |
-| `src/shell.ts` | THE quoting/command-text module: shellQuote (bash), psQuote/psLiteral (PowerShell), single delete command, findings exports, cleanup-script generators + per-OS dangerous-path validator. Never grow a second quoting path |
+| `src/shell.ts` | THE quoting/command-text module: shellQuote (bash), psQuote/psLiteral (PowerShell), single delete command, `agentSetups` (MCP registration text), findings exports, cleanup-script generators + per-OS dangerous-path validator. Never grow a second quoting path |
 | `src/report.ts` | Folder report ("Copy report" / "Copy Folder Report"): a bounded Markdown outline of one folder built from `get_view` + the findings inside it. Clipboard text only; contains NO commands (anything that emits shell text belongs in `shell.ts`); file names are forced onto one line so a name cannot break out of the outline |
 | `src/categories.json` | **Single source of truth** for categories/colors/extensions (Rust + TS both derive from it) |
 | `src/types.ts` | Hand-maintained mirror of the Rust serde payloads |
 
 ## Invariants & conventions
 
-- **Read-only.** The audited comment atop `src-tauri/src/lib.rs` lists
-  allowed fs APIs and the justified plugin surface, for both crates. Never
-  add `fs::write`/`remove`/`rename`/`create_dir`/`set_permissions`,
-  write-mode `OpenOptions`, or `std::process::Command`. Two audited
-  exceptions: `File::open` (read mode) in `reclaim.rs` ONLY, for duplicate
-  hashing; and `OpenOptions` with `access_mode(FILE_READ_ATTRIBUTES)` in
-  `platform/windows.rs` ONLY (a metadata-only handle). New capabilities need
-  a justification in `capabilities/default.json`'s description.
-- **The app never executes or saves what it generates.** Exports and
-  deletion scripts are clipboard text only — no save dialog, no export file,
-  no temp file, no execution path, not behind any preference. The
-  `no-exec-path` test in `src/test/shell.test.ts` asserts no app source
-  imports child_process. Generated scripts are dry-run by default (`--yes`
-  to apply), Trash/Recycle-Bin by default (permanent delete is the explicit
-  variant), and every path goes through `validateSelection` and then
-  `shellQuote` (bash) or `psLiteral` (PowerShell).
+- **Never mutates the user's files, never executes.** The audited comment
+  atop `src-tauri/src/lib.rs` lists allowed fs APIs and the justified plugin
+  surface, for both crates. Never add `fs::write`/`remove`/`rename`/
+  `create_dir`/`set_permissions`, write-mode `OpenOptions`, or
+  `std::process::Command`. Three audited exceptions: `File::open` (read
+  mode) in `reclaim.rs` ONLY, for duplicate hashing; `OpenOptions` with
+  `access_mode(FILE_READ_ATTRIBUTES)` in `platform/windows.rs` ONLY (a
+  metadata-only handle); and ONE `File::create` in `export_folder`
+  (`src-tauri/src/lib.rs`) ONLY, at the path the user picked in the Save
+  dialog that the same command opens. New capabilities need a justification
+  in `capabilities/default.json`'s description.
+- **The export destination never comes from the webview.** `export_folder`
+  opens the Save dialog from Rust; the webview has no `dialog:allow-save`
+  and no fs permission. Don't add a command that takes a destination path.
+- **Network only in `src-tauri/src/ai.rs`**, only to the user's configured
+  endpoint, only on an explicit analysis (or the opt-in auto-analyze), and
+  only the report text the UI can preview. https required unless the host
+  is this machine (`checked_base`). The key must never appear in a log or
+  in an error string the app composes. No telemetry, no update checks.
+- **Model output is untrusted.** Anything shown from a model goes through
+  `parseAdvice`: items must exist in the scanned view, sizes come from the
+  scan, and the result can only be the three verdict lists. Never let a
+  reply select items, build a command, or trigger an action.
+- **The MCP server has no mutating tool and must not get one.** A test
+  asserts every tool is `readOnlyHint` and has no delete/move/write/run verb
+  in its name.
+- **Cleanup commands and scripts are clipboard text only** — never saved,
+  never executed, not behind any preference. The `no-exec-path` test in
+  `src/test/shell.test.ts` asserts no app source imports child_process.
+  Generated scripts are dry-run by default (`--yes` to apply),
+  Trash/Recycle-Bin by default (permanent delete is the explicit variant),
+  and every path goes through `validateSelection` and then `shellQuote`
+  (bash) or `psLiteral` (PowerShell).
+- **`core/src/export.rs` and `src/format.ts` must format bytes the same
+  way** (decimal on macOS/Linux, 1024-based on Windows) — exports and the
+  UI are read side by side.
 - **PowerShell output is printable ASCII only** (`psLiteral` spells other
   characters as `[char]0xNNNN`; comments are transliterated). Windows
   PowerShell 5.1 reads BOM-less scripts in the legacy code page, where bytes
@@ -214,10 +276,27 @@ polls get_summary for the full one.
 
 ## Remaining limitations (deliberate or accepted)
 
-- **Not verified on real hardware:** Windows (size/hardlink code, Explorer
-  reveal, PowerShell Recycle-Bin action — the last is not exercised even in
-  CI, because it shows shell dialogs) and the Linux GUI. Don't describe them
-  as working without that evidence.
+- **Not verified on real hardware:** the PowerShell Recycle-Bin action (not
+  exercised even in CI, because it shows shell dialogs) and the Linux GUI.
+  The maintainer has used 1.2 on Windows by hand ("it works"); no detail on
+  which features. Don't describe the unverified parts as working.
+- **1.3 features are tested mostly against simulations:** `ai.rs` against a
+  local fake server, plus one live run of the `openai` format against a real
+  Ollama server (`cargo test -p diskaudit live_local -- --ignored`); never
+  against the real Anthropic / OpenRouter / OpenAI endpoints, and the full
+  analyze flow has not been run in the real app with a real model, the MCP server by unit tests and a scripted stdio client
+  against the built macOS binary (not by a real Claude Code / Codex / Cursor
+  session), the Save dialog path of `export_folder` not at all (its writer is
+  tested). `--mcp` on Windows relies on a GUI-subsystem exe inheriting
+  piped stdio — untested. The Codex TOML and generic JSON setup snippets
+  follow those tools' documented formats and have not been run.
+- The API key is stored in plain text in the webview's localStorage (no
+  keychain). Documented in docs/ai-analysis.md.
+- AI analysis sends one bounded report per request; it is single-shot (no
+  chat, no tool use) and non-streaming with a 10-minute timeout.
+- MCP `scan` blocks until the walk finishes and sends no progress
+  notifications; an agent with a short tool timeout can give up on a huge
+  scan.
 - Windows scans open one metadata handle per file (no MFT reading — that
   needs admin). Directories' own index allocation is not counted on Windows.
 - Linux: a `/` scan stops at every mount point and btrfs subvolume

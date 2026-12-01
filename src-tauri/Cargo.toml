@@ -1,6 +1,6 @@
 [package]
 name = "diskaudit"
-version = "1.2.0"
+version = "1.3.0"
 description = "Read-only disk usage visualizer"
 edition = "2021"
 rust-version = "1.80"
@@ -26,6 +26,8 @@ diskaudit-core = { path = "core" }
 tauri-plugin-opener = "2"
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-window-state = "2"
+# Optional AI analysis only (src/ai.rs): a small blocking HTTPS client.
+ureq = { version = "2", features = ["json"] }
 
 # NOTE: no `panic = "abort"` here. The scan runs on a blocking thread wrapped
 # in catch_unwind (lib.rs); with abort, any panic in the scanner would kill

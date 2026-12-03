@@ -192,7 +192,7 @@ export default function Reclaim({
           items.length === 1 ? "" : "s"
         } copied to the clipboard${
           selectedItems.length === 0 ? " (all findings)" : ""
-        }. DiskAudit never writes files — paste it wherever you want it.`
+        }. Nothing was saved to disk — paste it wherever you want it.`
       );
     } catch (e) {
       onToast(String(e), true);

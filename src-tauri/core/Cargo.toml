@@ -1,6 +1,6 @@
 [package]
 name = "diskaudit-core"
-version = "1.2.0"
+version = "1.3.0"
 description = "DiskAudit's read-only scanner, store and reclaim detector (no UI dependencies)"
 edition = "2021"
 rust-version = "1.80"
@@ -15,6 +15,10 @@ parking_lot = "0.12"
 # Duplicate-detection pass only: content hashing (read-only) + parallel I/O.
 blake3 = "1"
 rayon = "1"
+
+# statvfs (how full the volume is) — a read-only query; see platform/mod.rs.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 # Allocation size + file identity on NTFS (see src/platform/windows.rs).
 [target.'cfg(windows)'.dependencies]

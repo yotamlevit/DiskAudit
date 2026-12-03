@@ -47,6 +47,18 @@ pub fn root_policy(root: &Path) -> (HashSet<u64>, Vec<PathBuf>) {
     (allowed_devs, alias_paths)
 }
 
+pub fn disk_usage(root: &Path) -> Option<super::DiskUsage> {
+    // APFS volumes share their container's free space, so "in use" is the
+    // container's: total minus what is free.
+    let (total, _, free) = unix_meta::statvfs(root)?;
+    let whole_volume = root == Path::new("/") || unix_meta::is_mount_point(root);
+    Some(super::DiskUsage {
+        total,
+        free,
+        used: whole_volume.then(|| total.saturating_sub(free)),
+    })
+}
+
 pub fn root_note(root: &Path) -> Option<String> {
     if root == Path::new("/") {
         Some(

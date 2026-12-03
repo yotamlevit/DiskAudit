@@ -127,6 +127,83 @@ pub(crate) mod unix_meta {
     pub fn device_of(path: &Path) -> Option<u64> {
         std::fs::metadata(path).ok().map(|md| md.dev())
     }
+
+    /// `/`, or a directory on a different device than its parent.
+    pub fn is_mount_point(path: &Path) -> bool {
+        match path.parent() {
+            None => true,
+            Some(parent) => device_of(path) != device_of(parent),
+        }
+    }
+
+    /// (total, total minus free blocks, available to the user) in bytes for
+    /// the volume holding `path`. A query: it changes nothing.
+    pub fn statvfs(path: &Path) -> Option<(u64, u64, u64)> {
+        use std::os::unix::ffi::OsStrExt;
+        let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+        // SAFETY: `c` is a valid NUL-terminated path for the duration of the
+        // call and `st` is a plain-old-data out-parameter that statvfs fully
+        // writes on success (checked by the return value).
+        let st = unsafe {
+            let mut st: libc::statvfs = std::mem::zeroed();
+            if libc::statvfs(c.as_ptr(), &mut st) != 0 {
+                return None;
+            }
+            st
+        };
+        let unit = st.f_frsize as u64;
+        let total = st.f_blocks as u64 * unit;
+        let used = (st.f_blocks as u64).saturating_sub(st.f_bfree as u64) * unit;
+        Some((total, used, st.f_bavail as u64 * unit))
+    }
+}
+
+// ----- How full the disk is, and why something could not be read -----------
+
+/// The volume a scan root lives on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DiskUsage {
+    pub total: u64,
+    /// Free for the user to use.
+    pub free: u64,
+    /// Bytes in use on the disk — only when the scan root IS a volume's
+    /// root, because only then is it comparable with what a scan adds up.
+    /// On APFS this covers every volume sharing the disk (System, Data, VM,
+    /// Preboot…): they draw on one pool, and the per-volume split is not
+    /// available through statvfs.
+    pub used: Option<u64>,
+}
+
+/// Capacity and free space of the volume holding `root`. Read-only query.
+pub fn disk_usage(root: &Path) -> Option<DiskUsage> {
+    os::disk_usage(root)
+}
+
+/// Why a directory cannot be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Denied {
+    /// The OS's privacy protection (macOS: needs Full Disk Access). The user
+    /// can grant this.
+    Privacy,
+    /// Ordinary ownership / permissions: readable only by another account or
+    /// an administrator.
+    Owner,
+    /// The folder itself opens; individual items inside it failed.
+    Inside,
+    /// Something else (vanished, I/O error…).
+    Other,
+}
+
+/// Classify an unreadable directory by trying to open it again (read-only).
+pub fn why_unreadable(path: &Path) -> Denied {
+    match std::fs::read_dir(path) {
+        Ok(_) => Denied::Inside,
+        // macOS reports its privacy protection as EPERM ("Operation not
+        // permitted") and plain permissions as EACCES.
+        Err(e) if os::OS == "macos" && e.raw_os_error() == Some(1) => Denied::Privacy,
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Denied::Owner,
+        Err(_) => Denied::Other,
+    }
 }
 
 // ----- Scan policy ---------------------------------------------------------

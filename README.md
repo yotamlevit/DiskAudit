@@ -3,7 +3,8 @@
 **See what fills your disk — on macOS, Windows and Linux.** Point DiskAudit at
 a folder or a whole drive and every file becomes a block sized by the space
 it actually occupies. Find the big thing, understand what it is, and decide
-what to do about it. DiskAudit itself never changes anything.
+what to do about it. DiskAudit itself never changes, moves or deletes your
+files.
 
 ![Treemap view](docs/screenshots/treemap.png)
 
@@ -20,11 +21,22 @@ DiskAudit is built around one loop:
    (puts a command on the clipboard for *you* to paste into Terminal or
    PowerShell — see the guarantee below). Or drop a folder onto the window
    to scan it.
-4. **Free up space** — the tab that answers the question the map leaves
+4. **Export** — the **Export** menu above the map (and the right-click menu
+   of any folder) gives you the folder as text: a short **summary** on the
+   clipboard that fits in a chat, or **everything** — every folder and file —
+   saved to a file you choose, as an outline or a spreadsheet. See
+   [Exporting](docs/exporting.md).
+5. **Free up space** — the tab that answers the question the map leaves
    hanging: *which of these bytes don't I need?* Caches, build artifacts,
    the trash, old installers, verified duplicate files and stale-file hints,
    each labeled with **why** it can go and how safe that is — plus
    reviewable exports and a deliberately careful cleanup-script generator.
+6. **Ask AI** *(optional)* — have a model sort a folder into *safe to
+   remove*, *check first* and *leave alone*, using your own key or a model
+   running on your computer. Or connect an agent you already use (Claude
+   Code, Codex, Cursor…) and ask it about your disk. See
+   [AI analysis](docs/ai-analysis.md) and
+   [Connecting an AI agent](docs/agents-mcp.md).
 
 | Start here | What can be freed, and why |
 | --- | --- |
@@ -34,8 +46,21 @@ DiskAudit is built around one loop:
 | --- | --- |
 | ![File types](docs/screenshots/stats.png) | ![Light mode](docs/screenshots/treemap-light.png) |
 
+| Export | Ask AI |
+| --- | --- |
+| ![Export menu](docs/screenshots/export.png) | ![Ask AI](docs/screenshots/ask-ai.png) |
+
 *(Screenshots show the built-in demo dataset rendered by the development
 mock — run a scan to see your own disk.)*
+
+## Guides
+
+- [Exporting a folder](docs/exporting.md) — the clipboard summary and the
+  three complete file exports, and which to use when.
+- [AI analysis](docs/ai-analysis.md) — setting up a provider, what is sent,
+  what it costs, and how far to trust the answer.
+- [Connecting an AI agent (MCP)](docs/agents-mcp.md) — using DiskAudit from
+  Claude Code, Codex, Cursor and other agents.
 
 ## Platform support
 
@@ -47,33 +72,44 @@ mock — run a scan to see your own disk.)*
 | Units | decimal, like Finder | 1024-based, like File Explorer | decimal, like GNOME Files |
 | Known cleanup spots | `~/Library/Caches`, Xcode, Trash, iOS backups | `%TEMP%`, browser and tool caches, Recycle Bin, Windows Update downloads | `~/.cache`, Flatpak caches, Trash, apt/dnf/pacman caches |
 | Cleanup script | bash, moves to `~/.Trash` | PowerShell, moves to the Recycle Bin | bash, `gio trash` |
-| Tested by | unit tests + `du` comparison on the developer machine and in CI | unit tests in CI; **not yet exercised by hand on a real Windows machine** | unit tests + `du` comparison in a container and in CI; **GUI not yet exercised by hand** |
+| Tested by | unit tests + `du` comparison on the developer machine and in CI | unit tests in CI; used by hand on a Windows machine for 1.2 (the Recycle Bin cleanup script is **not yet confirmed**) | unit tests + `du` comparison in a container and in CI; **GUI not yet exercised by hand** |
 
 The scanner, its store and the cleanup detector live in a UI-free Rust crate
 (`src-tauri/core`); everything OS-specific sits behind
 `src-tauri/core/src/platform/`, one module per OS.
 
-## The read-only guarantee
+## What DiskAudit will and won't do
 
-DiskAudit **never writes, moves, renames, or deletes anything**. This is
-enforced in three layers:
+DiskAudit **never changes, moves, renames or deletes your files, and never
+runs anything.** That is enforced in layers:
 
 - The Rust scanner uses only read APIs (`metadata`, `read_dir`, directory
   traversal; duplicate detection additionally opens files **read-only** to
-  hash their contents). There is no code path that opens a file for writing,
-  removes anything, or spawns a process. On Windows the scanner additionally
-  opens a metadata-only handle per file (no read or write access) to learn
-  its size on disk. An audited security comment at the top of
-  `src-tauri/src/lib.rs` documents the allowed API surface.
+  hash their contents). There is no code path that removes anything or
+  spawns a process. On Windows the scanner additionally opens a
+  metadata-only handle per file (no read or write access) to learn its size
+  on disk. An audited security comment at the top of `src-tauri/src/lib.rs`
+  documents the allowed API surface.
 - The UI layer (Tauri) is granted **no filesystem capability at all** — just
-  the folder-open dialog, "show in the file manager", and *write-only* clipboard
-  access. Each grant is justified in `src-tauri/capabilities/default.json`.
-- Everything the app produces to act on — the single "Copy Delete Command",
-  the Free up space tab's exports, and its generated cleanup scripts — is
-  **plain text placed on the clipboard**. DiskAudit never saves any of it to
-  disk (no export files, no temp files) and has no code path that executes a
-  script or shell command. Deleting remains a deliberate act you perform
-  yourself in Terminal or PowerShell.
+  the folder-open dialog, "show in the file manager", and *write-only*
+  clipboard access. Each grant is justified in
+  `src-tauri/capabilities/default.json`.
+- Cleanup commands and scripts are **text on the clipboard**. DiskAudit never
+  saves or runs them. Deleting remains a deliberate act you perform yourself
+  in Terminal or PowerShell.
+
+Two things it does only when you ask, both new in 1.3:
+
+- **It writes one kind of file: an export you save.** *Export → Save…* opens
+  the system's Save dialog and writes the listing to the file you pick
+  there. Nothing else is ever created, and no existing file is touched
+  unless you choose to replace it in that dialog.
+- **It uses the network only for AI analysis, which is off until you set it
+  up.** An analysis sends a summary of one folder — names and sizes, never
+  file contents — to the one provider you configured, and you can read the
+  exact text first. With a model running on your own computer, nothing
+  leaves it. Without AI set up, DiskAudit makes no network connections at
+  all.
 
 ## Free up space
 
@@ -155,7 +191,7 @@ Tagged releases build installers for all three platforms (`.dmg`, `.msi` /
 are configured, so macOS Gatekeeper and Windows SmartScreen will warn on
 first launch.
 
-To build from source you need [Rust](https://rustup.rs), Node 20+, and the
+To build from source you need [Rust](https://rustup.rs), Node 22+, and the
 platform's Tauri prerequisites (Xcode command-line tools on macOS; the
 WebView2 runtime and MSVC build tools on Windows; `libwebkit2gtk-4.1-dev`,
 `librsvg2-dev` and friends on Linux — see
@@ -227,10 +263,13 @@ listings, and in the **not scanned** panel with its reason:
 ## Known limitations
 
 - **Windows and Linux are new in 1.2.** The scanner is tested on both in CI,
-  and on Linux its totals are checked against `du`; the Windows size and
-  hardlink code paths and the PowerShell "move to Recycle Bin" action have
-  not yet been confirmed by hand on real machines. Treat the first Windows
-  numbers as something to sanity-check against a folder's Properties dialog.
+  and on Linux its totals are checked against `du`. Windows has been used by
+  hand; the PowerShell "move to Recycle Bin" action and the Linux desktop app
+  have not yet been confirmed on real machines.
+- **AI analysis and the agent connection are new in 1.3** and have been
+  tested against simulated providers and a scripted agent, not yet against
+  every real provider and agent. See the guides for what each was checked
+  with.
 - On Windows every file costs one extra metadata handle to learn its
   allocation size, so scans are slower than tools that read the NTFS master
   file table directly (which needs administrator rights; DiskAudit does not).

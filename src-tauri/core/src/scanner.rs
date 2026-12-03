@@ -809,6 +809,79 @@ pub fn collect_skipped(shared: &ScanShared) -> (Vec<SkippedEntry>, u64) {
     (all, total)
 }
 
+/// One line of "what could not be read".
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unreadable {
+    /// The folder the errors are in (a parent, when siblings were folded).
+    pub path: PathBuf,
+    pub count: u64,
+    /// When folded: names of some of the unreadable folders inside `path`.
+    pub names: Vec<String>,
+    /// A path whose own failure is representative (for asking the OS why).
+    pub sample: PathBuf,
+}
+
+/// Where the unreadable items are: every directory that carries errors of
+/// its own, with how many. Siblings are folded into their parent when there
+/// are many of them, so the list stays readable. Largest counts first.
+pub fn collect_unreadable(shared: &ScanShared, cap: usize) -> (Vec<Unreadable>, u64) {
+    use std::collections::BTreeMap;
+    const FOLD_AT: usize = 5;
+    const NAMES: usize = 8;
+    let mut by_parent: BTreeMap<PathBuf, Vec<(PathBuf, u64)>> = BTreeMap::new();
+    let mut total = 0u64;
+    for kv in shared.dirs.iter() {
+        let n = kv.value().lock().error_count;
+        if n == 0 {
+            continue;
+        }
+        total += n;
+        let parent = kv.key().parent().unwrap_or(kv.key()).to_path_buf();
+        by_parent
+            .entry(parent)
+            .or_default()
+            .push((kv.key().clone(), n));
+    }
+    // One entry per path: a folded parent may also carry errors of its own.
+    let mut merged: BTreeMap<PathBuf, Unreadable> = BTreeMap::new();
+    let mut add = |u: Unreadable| match merged.get_mut(&u.path) {
+        Some(e) => {
+            e.count += u.count;
+            if e.names.is_empty() {
+                e.names = u.names;
+                e.sample = u.sample;
+            }
+        }
+        None => {
+            merged.insert(u.path.clone(), u);
+        }
+    };
+    for (parent, mut kids) in by_parent {
+        if kids.len() >= FOLD_AT {
+            kids.sort();
+            add(Unreadable {
+                count: kids.iter().map(|k| k.1).sum(),
+                names: kids.iter().take(NAMES).map(|k| name_of(&k.0)).collect(),
+                sample: kids[0].0.clone(),
+                path: parent,
+            });
+        } else {
+            for (path, count) in kids {
+                add(Unreadable {
+                    sample: path.clone(),
+                    path,
+                    count,
+                    names: Vec::new(),
+                });
+            }
+        }
+    }
+    let mut out: Vec<Unreadable> = merged.into_values().collect();
+    out.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.path.cmp(&b.path)));
+    out.truncate(cap);
+    (out, total)
+}
+
 // ----- View building -------------------------------------------------------
 
 enum Candidate {

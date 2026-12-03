@@ -674,6 +674,55 @@ async function mockInvokePosix<T>(cmd: string, args?: Record<string, unknown>): 
       hits.sort((a, b) => b.size - a.size);
       return hits.slice(0, (args?.limit as number) ?? 200) as unknown as T;
     }
+    case "export_folder": {
+      if (!scanDone) throw "The scan is still running. Export when it has finished.";
+      const p = args?.path as string;
+      const node = findNode(TREE, p);
+      if (!node) throw `path is not part of this scan: ${p}`;
+      const ext = args?.format === "csv" ? "csv" : "md";
+      console.log("[mock] save export:", args?.format, p);
+      return {
+        path: `/Users/you/Desktop/${node.name} - disk usage.${ext}`,
+        entries: countRec(node).files + countRec(node).dirs + 1,
+        bytes: 482_113,
+      } as unknown as T;
+    }
+    case "app_exe_path":
+      return (
+        mockOs() === "windows"
+          ? "C:\\Program Files\\DiskAudit\\diskaudit.exe"
+          : mockOs() === "linux"
+            ? "/usr/bin/diskaudit"
+            : "/Applications/DiskAudit.app/Contents/MacOS/diskaudit"
+      ) as unknown as T;
+    case "ai_models": {
+      const cfg = args?.config as { api_key?: string; base_url?: string };
+      if (cfg?.api_key === "bad") throw "The provider rejected the API key.";
+      return ["claude-opus-5-5", "claude-haiku-5-5", "mock-small"] as unknown as T;
+    }
+    case "ai_chat": {
+      await new Promise((r) => setTimeout(r, 400));
+      console.log("[mock] ai request:", args?.user);
+      // A realistic reply: fenced JSON, one item that is not in the scan.
+      const reply = {
+        summary:
+          "Most of the space is in Library, Movies and Pictures. The quickest safe win is the application caches.",
+        items: [
+          { path: "Library/Caches", verdict: "remove", reason: "Application caches are rebuilt on demand." },
+          { path: "Downloads/Xcode_15.4.xip", verdict: "remove", reason: "An installer archive you can download again." },
+          { path: "Movies", verdict: "review", reason: "Large personal videos; only you know which are still needed." },
+          { path: "/Users/you/Code/", verdict: "keep", reason: "Source code that may not exist anywhere else." },
+          { path: "Library/Imaginary", verdict: "remove", reason: "Not a real item." },
+        ],
+      };
+      return {
+        text: "```json\n" + JSON.stringify(reply) + "\n```",
+        model: (args?.config as { model: string }).model,
+        input_tokens: 2140,
+        output_tokens: 310,
+        truncated: false,
+      } as unknown as T;
+    }
     default:
       throw `mock: unknown command ${cmd}`;
   }

@@ -57,15 +57,35 @@ jobs:
           cache: npm
       # Pinned npm: see the note in ci.yml.
       - run: npx -y npm@11.6.2 ci
-      - uses: tauri-apps/tauri-action@v0
+      # Export each signing secret only if it is set. Passing an EMPTY
+      # APPLE_CERTIFICATE makes the bundler try to import a certificate and
+      # fail ("failed to import keychain certificate"), so an unsigned build
+      # must not see these variables at all.
+      - name: Signing secrets (only those that are configured)
+        if: runner.os == 'macOS'
+        shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD \
+              APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            value="${!name}"
+            if [ -n "$value" ]; then
+              {
+                echo "$name<<__DISKAUDIT_EOF__"
+                echo "$value"
+                echo "__DISKAUDIT_EOF__"
+              } >> "$GITHUB_ENV"
+            fi
+          done
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: DiskAudit __VERSION__
